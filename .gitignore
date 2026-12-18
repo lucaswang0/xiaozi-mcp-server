@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+node_modules/
+arcihve/
+
+# 运行期日志与转码缓存
+logs/
+var/cache/
+.env

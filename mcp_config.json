@@ -1,0 +1,45 @@
+{
+  "mcpServers": {
+    "local-stdio-calculator": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["mcp_tools/calculator_tool.py"],
+      "disabled": true
+    },
+    "local-music-player": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["mcp_tools/music_tool.py"]
+    },
+    "local-image-search": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["mcp_tools/image_search_tool.py"]
+    },
+    "remote-sse-server": {
+      "type": "sse",
+      "url": "https://api.example.com/sse",
+      "disabled": true
+    },
+    "remote-http-server": {
+      "type": "http",
+      "url": "https://api.example.com/mcp",
+      "disabled": true
+    },
+    "microsoft-learn": {
+      "type": "http",
+      "url": "https://learn.microsoft.com/api/mcp",
+      "disabled": true
+    },
+    "deepwiki": {
+      "type": "http",
+      "url": "https://mcp.deepwiki.com/mcp",
+      "disabled": true
+    },
+    "toolbox-tools": {
+      "type": "http",
+      "url": "https://mcp.toolbox.souus.com/mcp",
+      "disabled": true
+    }
+  }
+}
