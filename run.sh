@@ -18,9 +18,9 @@ PY3=$(command -v python3) || { echo "venv python3 not found"; exit 1; }
 
 export MUSIC_ROOT=/mnt/nas/media/audio
 export MUSIC_BASE_URL=https://music.covid.ccwu.cc
-# 高码率源（320k mp3 与 flac/wav）统一降到该码率，先试 192k，卡顿明显再改 128k
-export MUSIC_TRANSCODE_BITRATE=192k
-export MUSIC_MAX_MP3_KBPS=192
+# 高码率源（320k mp3 与 flac/wav）统一降到该码率，原用 192k，公网卡顿后改为 128k
+export MUSIC_TRANSCODE_BITRATE=128k
+export MUSIC_MAX_MP3_KBPS=128
 
 MUSIC_HTTP_DIR=services/music-http
 LOG_DIR=$ROOT/logs
