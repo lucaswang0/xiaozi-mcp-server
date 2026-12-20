@@ -1,16 +1,16 @@
 # music_tool.py
 """Music MCP server for remote xiaozhi devices.
 
-Thin MCP front-end over the streaming service in services/music-http/music_http_server.py.
-The library index, name matching and URL building are reused from that module,
-so a track resolved here is exactly what the device gets when it calls
-/stream_pcm directly.
+MCP front-end over the shared library layer in
+services/music-http/music_library.py. The library index, name matching and URL
+building are reused from that module, so a track resolved here is exactly what
+the device gets when it calls /stream_pcm directly.
 
 The server does NOT play audio on this machine. Tools resolve tracks in the
 local music library and return an HTTP URL; the xiaozhi cloud hands that URL to
 the device, which streams and plays it itself.
 
-Env (read by services/music-http/music_http_server.py):
+Env (read by services/music-http/music_library.py):
     MUSIC_ROOT      library root (default /mnt/nas/media/audio)
     MUSIC_BASE_URL  public base URL of the HTTP service reachable from the device
 """
@@ -18,7 +18,6 @@ import logging
 import os
 import posixpath
 import sys
-import urllib.parse
 
 from fastmcp import FastMCP
 
@@ -26,7 +25,7 @@ SERVICE_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "services", "music-http"
 )
 sys.path.insert(0, SERVICE_DIR)
-import music_http_server as music_http  # noqa: E402  shared index / matching / base URL
+import music_library  # noqa: E402  曲库索引、匹配与 URL 生成，与 HTTP 服务共用
 
 logger = logging.getLogger("MusicPlayer")
 
@@ -41,20 +40,20 @@ _playlist = []
 _index = -1
 _current = None
 
-music_http.build_index()
+music_library.build_index()
 
 
 def _to_file(rel):
-    return os.path.join(music_http.MUSIC_ROOT, rel)
+    return os.path.join(music_library.MUSIC_ROOT, rel)
 
 
 def _to_url(rel):
-    return f"{music_http.BASE_URL}/audio/{urllib.parse.quote(rel)}"
+    return music_library.audio_url(rel)
 
 
 def _track_info(rel):
     stem = posixpath.splitext(posixpath.basename(rel))[0]
-    artist, title = music_http.split_stem(stem)
+    artist, title = music_library.split_stem(stem)
     return {"file": _to_file(rel), "artist": artist, "title": title, "url": _to_url(rel)}
 
 
@@ -82,9 +81,9 @@ def _resolve(query):
     """
     query = query.strip()
     if os.path.isfile(query):
-        rel = os.path.relpath(os.path.abspath(query), music_http.MUSIC_ROOT).replace(os.sep, "/")
+        rel = os.path.relpath(os.path.abspath(query), music_library.MUSIC_ROOT).replace(os.sep, "/")
         return None if rel.startswith("..") else rel
-    return music_http.match_track(query, "")
+    return music_library.match_track(query, "")
 
 
 @mcp.tool()
@@ -92,20 +91,20 @@ def list_music1(directory: str = "") -> dict:
     """List local audio files under the music library (or a subdirectory) and set them as the current playlist."""
     prefix = directory.strip()
     if os.path.isabs(prefix):
-        prefix = os.path.relpath(prefix, music_http.MUSIC_ROOT).replace(os.sep, "/")
+        prefix = os.path.relpath(prefix, music_library.MUSIC_ROOT).replace(os.sep, "/")
         prefix = "" if prefix == "." else prefix
     prefix = prefix.strip("/")
     if prefix.startswith(".."):
         return {"success": False, "message": f"directory not found: {directory}"}
 
-    tracks = [t for t in music_http.TRACKS if not prefix or t.startswith(prefix + "/")]
+    tracks = [t for t in music_library.TRACKS if not prefix or t.startswith(prefix + "/")]
     if not tracks:
-        return {"success": False, "message": f"no tracks found: {directory or music_http.MUSIC_ROOT}"}
+        return {"success": False, "message": f"no tracks found: {directory or music_library.MUSIC_ROOT}"}
 
     _playlist.clear()
     _playlist.extend(tracks)
     _reindex()
-    logger.info("Listing %d tracks under %r", len(_playlist), prefix or music_http.MUSIC_ROOT)
+    logger.info("Listing %d tracks under %r", len(_playlist), prefix or music_library.MUSIC_ROOT)
     return {
         "success": True,
         "directory": _to_file(prefix).rstrip("/"),

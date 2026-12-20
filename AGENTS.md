@@ -38,12 +38,13 @@ mcp-client/
 ├── .env                         MCP_ENDPOINT 凭据（git 忽略，不入库）
 ├── .env.example                 凭据模板（入库，只有占位符）
 ├── mcp_tools/                   MCP 工具，一个文件一个工具
-│   ├── music_tool.py            ← 复用 services/music-http/music_http_server.py
+│   ├── music_tool.py            ← 复用 services/music-http/music_library.py
 │   ├── image_search_tool.py
 │   └── calculator_tool.py       当前 disabled
 ├── services/
 │   └── music-http/
-│       ├── music_http_server.py 2233 端口的 HTTP 服务（唯一实现，仅标准库）
+│       ├── music_library.py     曲库层：索引、匹配、URL 生成（仅标准库，两入口共用）
+│       ├── music_http_server.py 2233 端口的 HTTP 服务（仅标准库）
 │       └── README.md            端点、匹配规则、排查
 ├── logs/                        运行期日志（git 忽略）
 │   ├── mcp_pipe.log
@@ -60,10 +61,11 @@ mcp-client/
 | `run.sh` | 统一管理脚本 `start` / `stop` / `restart` / `status`，启动时 `source .env` 取得 `MCP_ENDPOINT` | 谨慎修改 |
 | `.env` | `MCP_ENDPOINT`（含云端 token），**git 忽略，禁止入库/外发** | 可改，勿提交 |
 | `.env.example` | 凭据模板，入库版本只有占位符；新环境 `cp .env.example .env` 后填真实 token | 可改 |
-| `mcp_tools/music_tool.py` | MCP 音乐工具（`list_music1` / `play_music1` / `next_music` / `prev_music` / `get_status`），索引、匹配、URL 生成全部复用 `services/music-http/music_http_server.py` | 可改 |
+| `mcp_tools/music_tool.py` | MCP 音乐工具（`list_music1` / `play_music1` / `next_music` / `prev_music` / `get_status`），索引、匹配、URL 生成全部复用 `services/music-http/music_library.py` | 可改 |
 | `mcp_tools/calculator_tool.py` | 计算器工具，当前在 `mcp_config.json` 中为 `disabled: true` | 可改 |
 | `mcp_tools/image_search_tool.py` | MCP 图片搜索工具（`search_images`），解析 Bing 图片搜索页，返回 320x320 JPEG 直链并逐个验证可无 Referer 下载；供模型调用设备端 `self.screen.preview_image` | 可改 |
-| `services/music-http/music_http_server.py` | 音乐 HTTP 服务，单文件、仅标准库 | 可改 |
+| `services/music-http/music_library.py` | 曲库层：曲库索引、歌名匹配、`audio_url` / `lyric_url` 生成，仅标准库；被 HTTP 服务与 MCP 工具共同 import | 可改 |
+| `services/music-http/music_http_server.py` | 音乐 HTTP 服务（2233），只管 HTTP 与 ffmpeg 转码，仅标准库 | 可改 |
 | `services/music-http/README.md` | 该服务的详细说明（端点、匹配规则、排查） | 可改 |
 | `logs/mcp_pipe.log` | `mcp_pipe.py` 的 stdout，进程正在写入 | **不要删除**，清理用 `: >` 截断 |
 | `logs/music_http.log` | 音乐 HTTP 服务日志 | 可截断 |
@@ -158,4 +160,4 @@ tail -f /opt/xiaozi/mcp-client/logs/mcp_pipe.log
 - 歌词按同名 `.lrc` 约定查找，与音频文件放在同一目录。
 - 服务启动时一次性建立曲库索引，新增歌曲后需重启进程才能被检索到。
 - 音乐 MCP 工具（`play_music1` 等）当前**未被设备实际使用**：设备走的是固件内置的 `self.music.play_song`，直连 `music.covid.ccwu.cc`。这两条路互不影响，修改时不要相互混淆。
-- `mcp_tools/music_tool.py` 以 `sys.path` 方式 `import music_http_server`（即 `services/music-http/music_http_server.py`），**两个文件必须同时改名/移动，否则 MCP 工具启动即失败**。两边共用 `MUSIC_ROOT` / `MUSIC_BASE_URL`，URL 统一为 `<base>/audio/<相对路径>`；曲库索引在进程启动时建立，重启 `mcp_pipe.py` 才会生效。
+- `mcp_tools/music_tool.py` 以 `sys.path` 方式 `import music_library`（即 `services/music-http/music_library.py`），**移动或改名 `music_library.py` 必须同步改 `music_tool.py` 的 `SERVICE_DIR`，否则 MCP 工具启动即失败**。两个入口只共享这一层代码，`music_http_server.py` 与 `music_tool.py` 互不导入，改其中一个不影响另一个启动。两边共用 `MUSIC_ROOT` / `MUSIC_BASE_URL` / `MUSIC_TRANSCODE_BITRATE`（统一在 `music_library.py` 读取），音频 URL 统一为 `<base>/audio/<相对路径>?v=<码率>`；曲库索引在进程启动时建立，重启 `mcp_pipe.py` 才会生效。

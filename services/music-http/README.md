@@ -26,7 +26,8 @@
 
 | 路径 | 说明 |
 |---|---|
-| `/opt/xiaozi/mcp-client/services/music-http/music_http_server.py` | 全部逻辑，单文件，仅用标准库；`mcp_tools/music_tool.py` 直接 import 本文件复用索引、匹配与 URL 生成 |
+| `/opt/xiaozi/mcp-client/services/music-http/music_http_server.py` | HTTP 服务入口：路由、Range、ffmpeg 转码与缓存，仅用标准库 |
+| `/opt/xiaozi/mcp-client/services/music-http/music_library.py` | 曲库层：索引、歌名匹配、`audio_url` / `lyric_url` 生成，仅用标准库；`mcp_tools/music_tool.py` 与 HTTP 服务共用这一层 |
 | `/opt/xiaozi/mcp-client/logs/music_http.log` | 运行日志 |
 | `/opt/xiaozi/mcp-client/var/cache/music-http/` | 转码缓存，`MUSIC_CACHE_DIR` 指向此处，上限 3 GB |
 | `/mnt/nas/media/audio` | 曲库根目录，默认 `MUSIC_ROOT` |
@@ -39,7 +40,7 @@
 ├── mcp_config.json              MCP server 配置
 ├── run.sh                       统一管理脚本（start/stop/restart/status）
 ├── mcp_tools/                   MCP 工具（music_tool.py、image_search_tool.py、calculator_tool.py）
-├── services/music-http/         本服务（music_http_server.py）
+├── services/music-http/         本服务（music_http_server.py + music_library.py）
 ├── logs/                        运行日志
 └── var/cache/music-http/        转码缓存
 ```

@@ -10,6 +10,9 @@ Endpoints:
 The firmware asks /stream_pcm for a track, then streams the returned
 audio_url and lyric_url itself, so both must be absolute URLs.
 
+曲库索引、歌名匹配、URL 生成在 music_library.py 里，与 mcp_tools/music_tool.py
+共用；本文件只负责 HTTP 与转码，且仍然只用标准库。
+
 Sources above MUSIC_MAX_MP3_KBPS (and every flac/wav/ogg) are re-encoded to
 TRANSCODE_BITRATE and cached on local disk, so the second play of a track is
 served as a plain MP3 file with Range support.
@@ -22,6 +25,8 @@ Env:
   MUSIC_MAX_MP3_KBPS      re-encode MP3s above this bitrate (default 192, 0 = off)
   MUSIC_CACHE_DIR         transcode cache dir (default <this dir>/cache)
   MUSIC_CACHE_MAX_GB      cache size cap in GB (default 3, 0 = unlimited)
+
+MUSIC_ROOT / MUSIC_BASE_URL / MUSIC_TRANSCODE_BITRATE 由 music_library 读取。
 """
 
 import hashlib
@@ -35,19 +40,20 @@ import subprocess
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MUSIC_ROOT = os.path.abspath(os.environ.get("MUSIC_ROOT", "/mnt/nas/media/audio"))
+import music_library
+
+# 曲库根目录 / 公开基址 / 输出码率由 music_library 统一读取，MCP 工具共用同一份
+MUSIC_ROOT = music_library.MUSIC_ROOT
+TRANSCODE_BITRATE = music_library.TRANSCODE_BITRATE
+AUDIO_EXTS = music_library.AUDIO_EXTS
+
 PORT = int(os.environ.get("MUSIC_HTTP_PORT", "2233"))
-BASE_URL = os.environ.get("MUSIC_BASE_URL", "https://music.covid.ccwu.cc").rstrip("/")
-TRANSCODE_BITRATE = os.environ.get("MUSIC_TRANSCODE_BITRATE", "128k")
 MAX_MP3_KBPS = int(os.environ.get("MUSIC_MAX_MP3_KBPS", "192"))
 CACHE_DIR = os.path.abspath(os.environ.get(
   "MUSIC_CACHE_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache")))
 CACHE_MAX_BYTES = int(float(os.environ.get("MUSIC_CACHE_MAX_GB", "3")) * 1024 ** 3)
 FFMPEG = shutil.which("ffmpeg")
 
-# The firmware decodes MP3 only. MP3 files below the bitrate cap are streamed
-# as-is; everything else is transcoded to MP3 (and cached) with ffmpeg.
-AUDIO_EXTS = (".mp3", ".flac", ".wav", ".ogg")
 MIME_TYPES = {
   ".mp3": "audio/mpeg",
   ".flac": "audio/flac",
@@ -62,79 +68,6 @@ logger = logging.getLogger("music")
 
 CACHE_READY = False
 _bitrate_cache = {}
-
-# Relative paths (posix style) indexed at startup. Public so the MCP front-end
-# in mcp_tools/music_tool.py can reuse the very same library listing.
-TRACKS = []
-
-
-def build_index():
-  """Scan the library once at startup and cache relative paths."""
-  global TRACKS
-  found = []
-  for root, dirs, files in os.walk(MUSIC_ROOT):
-    dirs[:] = [d for d in dirs if not d.startswith(".")]
-    for name in files:
-      if os.path.splitext(name)[1].lower() not in AUDIO_EXTS:
-        continue
-      full = os.path.join(root, name)
-      found.append(os.path.relpath(full, MUSIC_ROOT).replace(os.sep, "/"))
-  TRACKS = sorted(found)
-  logger.info("Indexed %d tracks under %s", len(TRACKS), MUSIC_ROOT)
-
-
-def split_stem(stem):
-  """Split 'ARTIST-TITLE' into artist and title; most files use that layout."""
-  if "-" in stem:
-    left, right = stem.split("-", 1)
-    if left.strip() and right.strip():
-      return left.strip(), right.strip()
-  return "", stem.strip()
-
-
-def normalize(text):
-  """Drop decorations so '周杰伦 - .晴天' compares equal to '晴天'."""
-  return re.sub(r"[\s._\-·・]+", "", text).lower()
-
-
-def match_track(query, artist):
-  """Return the best matching relative path, or None. MP3 wins over transcoded formats."""
-  n_query = normalize(query)
-  a = artist.strip().lower()
-  if not n_query:
-    return None
-
-  best_path = None
-  best_rank = None
-  for rel in TRACKS:
-    stem = posixpath.splitext(posixpath.basename(rel))[0]
-    low_stem = stem.lower()
-    low_rel = rel.lower()
-
-    if a and a not in low_stem and a not in low_rel:
-      continue
-
-    file_artist, title = split_stem(stem)
-    n_title = normalize(title)
-    n_stem = normalize(stem)
-
-    if n_title == n_query:
-      score = 4
-    elif n_query in n_title:
-      score = 3
-    elif n_query in n_stem:
-      score = 2
-    elif n_query in normalize(rel):
-      score = 1
-    else:
-      continue
-
-    rank = (score, 1 if low_rel.endswith(".mp3") else 0, -len(stem))
-    if best_rank is None or rank > best_rank:
-      best_path = rel
-      best_rank = rank
-
-  return best_path
 
 
 def resolve_under_root(rel_path):
@@ -289,7 +222,7 @@ class MusicHandler(BaseHTTPRequestHandler):
     elif path.startswith("/lyrics/"):
       self.serve_media(path[len("/lyrics/"):], send_body)
     elif path == "/health":
-      self.send_json(200, {"success": True, "tracks": len(TRACKS)})
+      self.send_json(200, {"success": True, "tracks": len(music_library.TRACKS)})
     else:
       self.send_json(404, {"success": False, "message": "not found"})
 
@@ -298,29 +231,22 @@ class MusicHandler(BaseHTTPRequestHandler):
     song = (params.get("song") or [""])[0].strip()
     artist = (params.get("artist") or [""])[0].strip()
 
-    rel = match_track(song, artist)
+    rel = music_library.match_track(song, artist)
     if not rel:
       logger.warning("No match for song=%r artist=%r", song, artist)
       self.send_json(200, {"success": False, "message": "not found", "audio_url": ""})
       return
 
     stem = posixpath.splitext(posixpath.basename(rel))[0]
-    file_artist, title = split_stem(stem)
-    # v= 让 Cloudflare 缓存随码率变化失效，否则换码率后仍会下发旧版本
-    audio_url = f"{BASE_URL}/audio/{urllib.parse.quote(rel)}?v={TRANSCODE_BITRATE}"
-
-    lyric_rel = posixpath.splitext(rel)[0] + ".lrc"
-    lyric_url = ""
-    if os.path.isfile(os.path.join(MUSIC_ROOT, lyric_rel)):
-      lyric_url = f"{BASE_URL}/lyrics/{urllib.parse.quote(lyric_rel)}"
+    file_artist, title = music_library.split_stem(stem)
 
     logger.info("Resolved song=%r artist=%r -> %s", song, artist, rel)
     self.send_json(200, {
       "success": True,
       "artist": artist or file_artist,
       "title": title,
-      "audio_url": audio_url,
-      "lyric_url": lyric_url,
+      "audio_url": music_library.audio_url(rel),
+      "lyric_url": music_library.lyric_url(rel),
     })
 
   def serve_media(self, rel_path, send_body):
@@ -486,7 +412,7 @@ def main():
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
   )
-  build_index()
+  music_library.build_index()
   if FFMPEG:
     logger.info("ffmpeg found at %s, transcode target %s", FFMPEG, TRANSCODE_BITRATE)
     if MAX_MP3_KBPS > 0:
@@ -501,7 +427,8 @@ def main():
     logger.warning("Transcode cache disabled (%s not writable)", CACHE_DIR)
   server = ThreadingHTTPServer(("0.0.0.0", PORT), MusicHandler)
   server.daemon_threads = True
-  logger.info("Serving music API on http://0.0.0.0:%d (base %s)", PORT, BASE_URL)
+  logger.info("Serving music API on http://0.0.0.0:%d (base %s)",
+              PORT, music_library.BASE_URL)
   server.serve_forever()
 
 
